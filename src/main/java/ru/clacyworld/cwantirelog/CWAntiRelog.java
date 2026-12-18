@@ -18,6 +18,7 @@ import org.bukkit.entity.AreaEffectCloud;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.entity.ThrownPotion;
 import org.bukkit.entity.TNTPrimed;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -26,6 +27,7 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.entity.AreaEffectCloudApplyEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.PotionSplashEvent;
+import org.bukkit.event.entity.ProjectileLaunchEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
@@ -33,6 +35,7 @@ import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerToggleFlightEvent;
@@ -423,7 +426,85 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
             return;
         }
 
-        applyCooldown(player, cooldownKey, item);
+        // Food, chorus fruit and drinkable potions only receive cooldown after
+        // PlayerItemConsumeEvent confirms that the consumption finished.
+        if (isConsumeOnFinish(usedMaterial)) {
+            return;
+        }
+
+        // Fireworks boost Elytra immediately on right-click; other launch-based
+        // items are handled by ProjectileLaunchEvent to avoid premature cooldowns.
+        if (usedMaterial == Material.FIREWORK_ROCKET && player.isGliding()) {
+            applyCooldown(player, cooldownKey, item);
+        }
+    }
+
+    private boolean isConsumeOnFinish(Material material) {
+        return material == Material.GOLDEN_APPLE
+                || material == Material.ENCHANTED_GOLDEN_APPLE
+                || material == Material.CHORUS_FRUIT
+                || material == Material.POTION;
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onItemConsume(PlayerItemConsumeEvent event) {
+        Player player = event.getPlayer();
+        if (!isInCombat(player)) {
+            return;
+        }
+
+        ItemStack consumedItem = event.getItem();
+        String key = cooldownKey(consumedItem.getType());
+        if (!isConsumeOnFinish(consumedItem.getType()) || key == null) {
+            return;
+        }
+
+        if (hasCooldown(player, key)) {
+            event.setCancelled(true);
+            notifyBlockedCooldownOnce(player, key, consumedItem);
+            return;
+        }
+
+        applyCooldown(player, key, consumedItem);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onProjectileLaunch(ProjectileLaunchEvent event) {
+        if (!(event.getEntity() instanceof Projectile projectile)
+                || !(projectile.getShooter() instanceof Player player)
+                || !isInCombat(player)) {
+            return;
+        }
+
+        Material usedMaterial = null;
+        if (projectile instanceof ThrownPotion thrownPotion) {
+            usedMaterial = thrownPotion.getItem().getType();
+        } else {
+            usedMaterial = switch (projectile.getType()) {
+                case ENDER_PEARL -> Material.ENDER_PEARL;
+                case TRIDENT -> Material.TRIDENT;
+                case WIND_CHARGE -> Material.WIND_CHARGE;
+                default -> null;
+            };
+        }
+
+        if (usedMaterial == null) {
+            return;
+        }
+
+        String key = cooldownKey(usedMaterial);
+        if (key == null) {
+            return;
+        }
+
+        ItemStack usedItem = new ItemStack(usedMaterial);
+        if (hasCooldown(player, key)) {
+            event.setCancelled(true);
+            notifyBlockedCooldownOnce(player, key, usedItem);
+            return;
+        }
+
+        applyCooldown(player, key, usedItem);
     }
 
     private String cooldownKey(Material material) {
@@ -643,12 +724,11 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         player.setExp(0.0f);
         player.setTotalExperience(0);
 
-        int remaining = totalExperience;
-        while (remaining > 0) {
-            int amount = Math.min(remaining, 2_477);
+        if (totalExperience > 0) {
+            // One orb avoids an entity-spawn amplification/lag exploit when a
+            // player has an unusually large amount of stored experience.
             ExperienceOrb orb = location.getWorld().spawn(location, ExperienceOrb.class);
-            orb.setExperience(amount);
-            remaining -= amount;
+            orb.setExperience(totalExperience);
         }
     }
 
