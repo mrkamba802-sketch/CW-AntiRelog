@@ -470,9 +470,8 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onProjectileLaunch(ProjectileLaunchEvent event) {
-        if (!(event.getEntity() instanceof Projectile projectile)
-                || !(projectile.getShooter() instanceof Player player)
-                || !isInCombat(player)) {
+        Projectile projectile = event.getEntity();
+        if (!(projectile.getShooter() instanceof Player player) || !isInCombat(player)) {
             return;
         }
 
