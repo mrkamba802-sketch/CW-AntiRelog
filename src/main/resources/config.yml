@@ -17,6 +17,9 @@ cooldowns:
   potion: 8
   ender-pearl: 30
   firework-rocket: 27
+  trident: 30
+  wind-charge: 25
+  mace: 35
 
 # System message visibility. Set each option to false to keep that message visible.
 system-messages:
@@ -31,7 +34,7 @@ bypass:
 messages:
   command-blocked: "&cВо время боя нельзя использовать команды!"
   teleport-blocked: "&cВо время боя телепортация запрещена!"
-  cooldown: "&cЭтот предмет ещё перезаряжается!"
+  item-cooldown: "&bPvP &8» &fПредмет {предмет} будет доступен через &b{время}."
   flight-disabled: "&cПолёт отключён на время боя!"
   logout-punishment: "&cВы вышли во время боя и потеряли содержимое инвентаря и опыт."
   combat-ended: "&aРежим PvP завершён."
