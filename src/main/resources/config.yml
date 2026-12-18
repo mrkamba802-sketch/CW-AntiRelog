@@ -27,13 +27,17 @@ system-messages:
   hide-quit: true
   hide-death: true
 
-# OPs always bypass restrictions. Players with this permission bypass them too.
+# This permission and OP status bypass command blocking only.
+# These players still receive combat tags, BossBars, item cooldowns and teleport restrictions.
+# Inventory and experience are retained on ordinary death for these players.
 bypass:
   permission: "cwantirelog.bypass"
 
 messages:
   command-blocked: "&cВо время боя нельзя использовать команды!"
   teleport-blocked: "&cВо время боя телепортация запрещена!"
+  combat-started: "&bPvP &8» &fВы вошли в &bPvP &fрежим. Не выходите с сервера."
+  combat-ended: "&bPvP &8» &fРежим &bPvP &fокончен. Можно выходить."
   item-cooldown: "&bPvP &8» &fПредмет {предмет} будет доступен через &b{время}."
   flight-disabled: "&cПолёт отключён на время боя!"
   logout-punishment: "&cВы вышли во время боя и потеряли содержимое инвентаря и опыт."
