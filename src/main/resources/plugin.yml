@@ -1,0 +1,11 @@
+name: CW-AntiRelog
+version: 1.0.0
+main: ru.clacyworld.cwantirelog.CWAntiRelog
+api-version: '1.21'
+author: ClacyWorld
+description: Combat logout prevention and PvP restrictions for Paper.
+
+permissions:
+  cwantirelog.bypass:
+    description: Bypass CW-AntiRelog restrictions.
+    default: op
