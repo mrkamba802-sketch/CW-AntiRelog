@@ -42,6 +42,7 @@ import org.bukkit.event.player.PlayerToggleFlightEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scoreboard.Team;
 import org.bukkit.scheduler.BukkitTask;
 
 public final class CWAntiRelog extends JavaPlugin implements Listener {
@@ -53,6 +54,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
 
     private final Map<UUID, CombatState> combat = new HashMap<>();
     private final Map<UUID, Map<String, Long>> cooldownNoticeExpiry = new HashMap<>();
+    private final Map<ProjectileTarget, Long> blockedProjectileTargets = new HashMap<>();
     private BukkitTask combatTask;
     private int combatDurationSeconds;
 
@@ -108,6 +110,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         }
         combat.clear();
         cooldownNoticeExpiry.clear();
+        blockedProjectileTargets.clear();
     }
 
     private void enterCombat(Player first, Player second) {
@@ -148,6 +151,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
 
     private void tickCombat() {
         long now = System.currentTimeMillis();
+        blockedProjectileTargets.entrySet().removeIf(entry -> entry.getValue() <= now);
 
         for (Map.Entry<UUID, CombatState> entry : Map.copyOf(combat).entrySet()) {
             UUID uuid = entry.getKey();
@@ -237,6 +241,33 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         return permission != null && !permission.isBlank() && player.hasPermission(permission);
     }
 
+    private boolean canStartCombat(Player attacker, Player victim) {
+        if (attacker.getUniqueId().equals(victim.getUniqueId())
+                || !victim.getWorld().getPVP()) {
+            return false;
+        }
+
+        Team attackerTeam = getPlayerTeam(attacker);
+        Team victimTeam = getPlayerTeam(victim);
+
+        return attackerTeam == null || victimTeam == null
+                || !attackerTeam.getName().equalsIgnoreCase(victimTeam.getName())
+                || attackerTeam.allowFriendlyFire();
+    }
+
+    private Team getPlayerTeam(Player player) {
+        Team team = player.getScoreboard().getEntryTeam(player.getName());
+        if (team != null) {
+            return team;
+        }
+
+        if (Bukkit.getScoreboardManager() == null) {
+            return null;
+        }
+        return Bukkit.getScoreboardManager().getMainScoreboard()
+                .getEntryTeam(player.getName());
+    }
+
     private Player findResponsiblePlayer(Entity entity) {
         if (entity instanceof Player player) {
             return player;
@@ -262,7 +293,8 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
             attacker = findResponsiblePlayer(event.getDamager());
         }
 
-        if (attacker == null || attacker.getUniqueId().equals(victim.getUniqueId())) {
+        if (attacker == null || event.getFinalDamage() <= 0.0
+                || !canStartCombat(attacker, victim)) {
             return;
         }
 
@@ -293,11 +325,47 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         }
     }
 
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void rememberCancelledProjectileDamage(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player victim)
+                || !(event.getDamager() instanceof Projectile projectile)) {
+            return;
+        }
+
+        ProjectileTarget target = new ProjectileTarget(
+                projectile.getUniqueId(),
+                victim.getUniqueId()
+        );
+
+        if (event.isCancelled()) {
+            blockedProjectileTargets.put(target, System.currentTimeMillis() + 30_000L);
+        } else {
+            blockedProjectileTargets.remove(target);
+        }
+    }
+
     @EventHandler(ignoreCancelled = true)
     public void onProjectileHit(ProjectileHitEvent event) {
-        if (!(event.getHitEntity() instanceof Player victim)
-                || !(event.getEntity().getShooter() instanceof Player attacker)
-                || attacker.getUniqueId().equals(victim.getUniqueId())) {
+        Entity hitEntity = event.getHitEntity();
+        if (!(hitEntity instanceof Player victim)) {
+            return;
+        }
+
+        Projectile projectile = event.getEntity();
+        if (!(projectile.getShooter() instanceof Player attacker)) {
+            return;
+        }
+
+        ProjectileTarget target = new ProjectileTarget(
+                projectile.getUniqueId(),
+                victim.getUniqueId()
+        );
+        Long blockedUntil = blockedProjectileTargets.remove(target);
+        if (blockedUntil != null && blockedUntil > System.currentTimeMillis()) {
+            return;
+        }
+
+        if (!canStartCombat(attacker, victim)) {
             return;
         }
 
@@ -311,8 +379,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         }
 
         for (org.bukkit.entity.LivingEntity affected : event.getAffectedEntities()) {
-            if (affected instanceof Player victim
-                    && !attacker.getUniqueId().equals(victim.getUniqueId())) {
+            if (affected instanceof Player victim && canStartCombat(attacker, victim)) {
                 enterCombat(attacker, victim);
             }
         }
@@ -326,8 +393,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         }
 
         for (org.bukkit.entity.LivingEntity affected : event.getAffectedEntities()) {
-            if (affected instanceof Player victim
-                    && !attacker.getUniqueId().equals(victim.getUniqueId())) {
+            if (affected instanceof Player victim && canStartCombat(attacker, victim)) {
                 enterCombat(attacker, victim);
             }
         }
@@ -797,6 +863,9 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
 
     private String color(String input) {
         return SECTION.serialize(AMPERSAND.deserialize(input));
+    }
+
+    private record ProjectileTarget(UUID projectileId, UUID victimId) {
     }
 
     private static final class CombatState {
