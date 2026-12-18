@@ -32,6 +32,7 @@ import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.player.PlayerToggleFlightEvent;
@@ -78,6 +79,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
             }
         }
         combat.clear();
+        cooldownNoticeExpiry.clear();
     }
 
     private void enterCombat(Player first, Player second) {
@@ -317,11 +319,32 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onToggleFlight(PlayerToggleFlightEvent event) {
         Player player = event.getPlayer();
-        if (event.isFlying() && isInCombat(player) && isSurvivalLike(player)
-                && !player.isGliding()) {
-            event.setCancelled(true);
-            player.setAllowFlight(false);
+        if (!event.isFlying() || !isInCombat(player) || !isSurvivalLike(player)
+                || player.isGliding()) {
+            return;
+        }
+
+        event.setCancelled(true);
+        player.setAllowFlight(false);
+
+        CombatState state = combat.get(player.getUniqueId());
+        if (state != null && !state.flightWarningSent) {
             sendMessage(player, "flight-disabled");
+            state.flightWarningSent = true;
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onCombatMovement(PlayerMoveEvent event) {
+        Player player = event.getPlayer();
+        if (!player.getAllowFlight() || !isInCombat(player) || !isSurvivalLike(player)
+                || player.isGliding()) {
+            return;
+        }
+
+        CombatState state = combat.get(player.getUniqueId());
+        if (state != null) {
+            enforceFlight(player, state);
         }
     }
 
@@ -590,6 +613,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         inventory.clear();
         inventory.setArmorContents(new ItemStack[4]);
         inventory.setItemInOffHand(new ItemStack(Material.AIR));
+        player.setItemOnCursor(new ItemStack(Material.AIR));
         player.setLevel(0);
         player.setExp(0.0f);
         player.setTotalExperience(0);
