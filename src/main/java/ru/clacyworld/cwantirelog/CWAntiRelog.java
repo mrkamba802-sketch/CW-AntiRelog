@@ -14,6 +14,7 @@ import org.bukkit.boss.BarColor;
 import org.bukkit.boss.BarStyle;
 import org.bukkit.boss.BossBar;
 import org.bukkit.entity.ExperienceOrb;
+import org.bukkit.entity.AreaEffectCloud;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
@@ -22,7 +23,9 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.entity.AreaEffectCloudApplyEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.PotionSplashEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
@@ -31,6 +34,7 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.event.player.PlayerToggleFlightEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -44,6 +48,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
             LegacyComponentSerializer.legacySection();
 
     private final Map<UUID, CombatState> combat = new HashMap<>();
+    private final Map<UUID, Map<String, Long>> cooldownNoticeExpiry = new HashMap<>();
     private BukkitTask combatTask;
     private int combatDurationSeconds;
 
@@ -81,12 +86,14 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
     }
 
     private void tagPlayer(Player player) {
-        if (isBypass(player)) {
-            return;
-        }
-
-        long expiresAt = System.currentTimeMillis() + combatDurationSeconds * 1_000L;
+        long now = System.currentTimeMillis();
+        long expiresAt = now + combatDurationSeconds * 1_000L;
         CombatState state = combat.get(player.getUniqueId());
+
+        if (state != null && state.expiresAtMillis <= now) {
+            clearCombat(player.getUniqueId(), false);
+            state = null;
+        }
 
         if (state == null) {
             boolean hadAllowFlight = isSurvivalLike(player) && player.getAllowFlight();
@@ -100,6 +107,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
 
             state = new CombatState(expiresAt, bossBar, hadAllowFlight);
             combat.put(player.getUniqueId(), state);
+            sendMessage(player, "combat-started");
         } else {
             state.expiresAtMillis = expiresAt;
         }
@@ -190,7 +198,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         return state != null && state.expiresAtMillis > System.currentTimeMillis();
     }
 
-    private boolean isBypass(Player player) {
+    private boolean canUseCommands(Player player) {
         if (player.isOp()) {
             return true;
         }
@@ -233,7 +241,6 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         if (event.getDamager() == attacker
                 && attacker.getInventory().getItemInMainHand().getType() == Material.MACE
                 && isInCombat(attacker)
-                && !isBypass(attacker)
                 && !attacker.hasCooldown(Material.MACE)) {
             applyCooldown(attacker, "mace", attacker.getInventory().getItemInMainHand());
         }
@@ -247,7 +254,6 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
 
         if (!(event.getDamager() instanceof Player attacker)
                 || !isInCombat(attacker)
-                || isBypass(attacker)
                 || attacker.getInventory().getItemInMainHand().getType() != Material.MACE) {
             return;
         }
@@ -268,10 +274,39 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         enterCombat(attacker, victim);
     }
 
+    @EventHandler(ignoreCancelled = true)
+    public void onPotionSplash(PotionSplashEvent event) {
+        if (!(event.getPotion().getShooter() instanceof Player attacker)) {
+            return;
+        }
+
+        for (org.bukkit.entity.LivingEntity affected : event.getAffectedEntities()) {
+            if (affected instanceof Player victim
+                    && !attacker.getUniqueId().equals(victim.getUniqueId())) {
+                enterCombat(attacker, victim);
+            }
+        }
+    }
+
+    @EventHandler(ignoreCancelled = true)
+    public void onLingeringPotionApply(AreaEffectCloudApplyEvent event) {
+        AreaEffectCloud cloud = event.getEntity();
+        if (!(cloud.getSource() instanceof Player attacker)) {
+            return;
+        }
+
+        for (org.bukkit.entity.LivingEntity affected : event.getAffectedEntities()) {
+            if (affected instanceof Player victim
+                    && !attacker.getUniqueId().equals(victim.getUniqueId())) {
+                enterCombat(attacker, victim);
+            }
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onCommand(PlayerCommandPreprocessEvent event) {
         Player player = event.getPlayer();
-        if (!isInCombat(player) || isBypass(player)) {
+        if (!isInCombat(player) || canUseCommands(player)) {
             return;
         }
 
@@ -280,16 +315,25 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onToggleFlight(PlayerToggleFlightEvent event) {
+        Player player = event.getPlayer();
+        if (event.isFlying() && isInCombat(player) && isSurvivalLike(player)
+                && !player.isGliding()) {
+            event.setCancelled(true);
+            player.setAllowFlight(false);
+            sendMessage(player, "flight-disabled");
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onTeleport(PlayerTeleportEvent event) {
         Player player = event.getPlayer();
-        if (!isInCombat(player) || isBypass(player)) {
+        if (!isInCombat(player)) {
             return;
         }
 
         String cause = event.getCause().name();
-        if ("ENDER_PEARL".equals(cause)
-                || "CHORUS_FRUIT".equals(cause)
-                || "CONSUMABLE_EFFECT".equals(cause)) {
+        if ("ENDER_PEARL".equals(cause) || "CHORUS_FRUIT".equals(cause)) {
             return;
         }
 
@@ -300,7 +344,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onItemUse(PlayerInteractEvent event) {
         Player player = event.getPlayer();
-        if (!isInCombat(player) || isBypass(player)) {
+        if (!isInCombat(player)) {
             return;
         }
 
@@ -321,8 +365,13 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
             return;
         }
 
+        if (usedMaterial == Material.FIREWORK_ROCKET && !player.isGliding()) {
+            return;
+        }
+
         if (hasCooldown(player, cooldownKey)) {
             event.setCancelled(true);
+            notifyBlockedCooldownOnce(player, cooldownKey, item);
             return;
         }
 
@@ -372,7 +421,50 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
             player.setCooldown(material, ticks);
         }
 
+        rememberCooldownNotice(player, key, ticks);
         sendCooldownMessage(player, key, usedItem, seconds);
+    }
+
+    private void notifyBlockedCooldownOnce(Player player, String key, ItemStack usedItem) {
+        int remainingTicks = remainingCooldownTicks(player, key);
+        if (remainingTicks <= 0) {
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        long rememberedUntil = cooldownNoticeExpiry
+                .getOrDefault(player.getUniqueId(), Map.of())
+                .getOrDefault(key, 0L);
+
+        if (rememberedUntil > now) {
+            return;
+        }
+
+        rememberCooldownNotice(player, key, remainingTicks);
+        int remainingSeconds = Math.max(1, (remainingTicks + 19) / 20);
+        sendCooldownMessage(player, key, usedItem, remainingSeconds);
+    }
+
+    private void rememberCooldownNotice(Player player, String key, int ticks) {
+        long expiresAt = System.currentTimeMillis() + ticks * 50L;
+        cooldownNoticeExpiry
+                .computeIfAbsent(player.getUniqueId(), ignored -> new HashMap<>())
+                .put(key, expiresAt);
+    }
+
+    private int remainingCooldownTicks(Player player, String key) {
+        if ("potion".equals(key)) {
+            return Math.max(
+                    player.getCooldown(Material.POTION),
+                    Math.max(
+                            player.getCooldown(Material.SPLASH_POTION),
+                            player.getCooldown(Material.LINGERING_POTION)
+                    )
+            );
+        }
+
+        Material material = cooldownMaterial(key);
+        return material == null ? 0 : player.getCooldown(material);
     }
 
     private void sendCooldownMessage(Player player, String key, ItemStack usedItem, int seconds) {
@@ -397,6 +489,8 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
                 default -> key;
             };
         }
+
+        itemName = itemName.replaceAll("(?i)[&§][0-9A-FK-ORX]", "");
 
         String message = getConfig().getString(
                 "messages.item-cooldown",
@@ -468,8 +562,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
             event.quitMessage(null);
         }
 
-        CombatState state = combat.get(player.getUniqueId());
-        if (state != null && !isBypass(player)) {
+        if (isInCombat(player)) {
             clearCombat(player.getUniqueId(), false);
             dropInventoryAndExperience(player);
             player.setHealth(0.0);
@@ -477,6 +570,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         } else {
             clearCombat(player.getUniqueId(), false);
         }
+        cooldownNoticeExpiry.remove(player.getUniqueId());
     }
 
     private void dropInventoryAndExperience(Player player) {
@@ -490,6 +584,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
             dropItem(location, item);
         }
         dropItem(location, inventory.getItemInOffHand());
+        dropItem(location, player.getItemOnCursor());
 
         int totalExperience = Math.max(0, player.getTotalExperience());
         inventory.clear();
@@ -514,7 +609,7 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         }
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void onDeath(PlayerDeathEvent event) {
         Player player = event.getPlayer();
 
@@ -522,14 +617,19 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
             event.deathMessage(null);
         }
 
-        if (isBypass(player)) {
+        if (canUseCommands(player)) {
             event.setKeepInventory(true);
             event.setKeepLevel(true);
             event.getDrops().clear();
             event.setDroppedExp(0);
         }
 
+        boolean wasInCombat = combat.containsKey(player.getUniqueId());
         clearCombat(player.getUniqueId(), false);
+        cooldownNoticeExpiry.remove(player.getUniqueId());
+        if (wasInCombat) {
+            sendMessage(player, "combat-ended");
+        }
     }
 
     private BarColor readBarColor() {
