@@ -56,12 +56,37 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
     @Override
     public void onEnable() {
         saveDefaultConfig();
+        migrateConfiguration();
         combatDurationSeconds = Math.max(1, getConfig().getInt("combat.duration-seconds", 30));
 
         getServer().getPluginManager().registerEvents(this, this);
         combatTask = getServer().getScheduler().runTaskTimer(this, this::tickCombat, 20L, 20L);
 
         getLogger().info("CW-AntiRelog enabled.");
+    }
+
+    private void migrateConfiguration() {
+        String defaultStart = "&bPvP &8» &fВы вошли в &bPvP &fрежим. Не выходите с сервера.";
+        String defaultEnd = "&bPvP &8» &fРежим &bPvP &fокончен. Можно выходить.";
+        String defaultCooldown = "&bPvP &8» &fПредмет {предмет} будет доступен через &b{время}.";
+
+        if (!getConfig().isSet("messages.combat-started")) {
+            getConfig().set("messages.combat-started", defaultStart);
+        }
+
+        String previousEnd = getConfig().getString("messages.combat-ended", "");
+        if (previousEnd.isBlank() || previousEnd.equals("&aРежим PvP завершён.")) {
+            getConfig().set("messages.combat-ended", defaultEnd);
+        }
+
+        if (!getConfig().isSet("messages.item-cooldown")
+                || getConfig().getString("messages.item-cooldown", "").isBlank()) {
+            getConfig().set("messages.item-cooldown", defaultCooldown);
+        }
+
+        // Old builds used a generic cooldown message. It is no longer used.
+        getConfig().set("messages.cooldown", null);
+        saveConfig();
     }
 
     @Override
@@ -677,7 +702,15 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
     }
 
     private void sendMessage(Player player, String key) {
-        String message = getConfig().getString("messages." + key, "");
+        String defaultMessage = switch (key) {
+            case "combat-started" ->
+                    "&bPvP &8» &fВы вошли в &bPvP &fрежим. Не выходите с сервера.";
+            case "combat-ended" ->
+                    "&bPvP &8» &fРежим &bPvP &fокончен. Можно выходить.";
+            default -> "";
+        };
+
+        String message = getConfig().getString("messages." + key, defaultMessage);
         if (message != null && !message.isBlank()) {
             player.sendMessage(AMPERSAND.deserialize(message));
         }
