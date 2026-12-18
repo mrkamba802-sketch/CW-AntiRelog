@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -25,6 +26,7 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
@@ -227,6 +229,32 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         }
 
         enterCombat(attacker, victim);
+
+        if (event.getDamager() == attacker
+                && attacker.getInventory().getItemInMainHand().getType() == Material.MACE
+                && isInCombat(attacker)
+                && !isBypass(attacker)
+                && !attacker.hasCooldown(Material.MACE)) {
+            applyCooldown(attacker, "mace", attacker.getInventory().getItemInMainHand());
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onMaceCooldownGuard(EntityDamageByEntityEvent event) {
+        if (!(event.getEntity() instanceof Player)) {
+            return;
+        }
+
+        if (!(event.getDamager() instanceof Player attacker)
+                || !isInCombat(attacker)
+                || isBypass(attacker)
+                || attacker.getInventory().getItemInMainHand().getType() != Material.MACE) {
+            return;
+        }
+
+        if (attacker.hasCooldown(Material.MACE)) {
+            event.setCancelled(true);
+        }
     }
 
     @EventHandler(ignoreCancelled = true)
@@ -277,7 +305,8 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         }
 
         Action action = event.getAction();
-        if (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK) {
+        if (event.getHand() != EquipmentSlot.HAND
+                || (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK)) {
             return;
         }
 
@@ -294,11 +323,10 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
 
         if (hasCooldown(player, cooldownKey)) {
             event.setCancelled(true);
-            sendMessage(player, "cooldown");
             return;
         }
 
-        applyCooldown(player, cooldownKey);
+        applyCooldown(player, cooldownKey, item);
     }
 
     private String cooldownKey(Material material) {
@@ -309,6 +337,8 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
             case POTION, SPLASH_POTION, LINGERING_POTION -> "potion";
             case ENDER_PEARL -> "ender-pearl";
             case FIREWORK_ROCKET -> "firework-rocket";
+            case TRIDENT -> "trident";
+            case WIND_CHARGE -> "wind-charge";
             default -> null;
         };
     }
@@ -323,24 +353,90 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
         return material != null && player.hasCooldown(material);
     }
 
-    private void applyCooldown(Player player, String key) {
+    private void applyCooldown(Player player, String key, ItemStack usedItem) {
         int seconds = Math.max(0, getConfig().getInt("cooldowns." + key, 0));
         if (seconds <= 0) {
             return;
         }
 
-        int ticks = Math.multiplyExact(seconds, 20);
+        int ticks = Math.min(seconds, Integer.MAX_VALUE / 20) * 20;
         if ("potion".equals(key)) {
             player.setCooldown(Material.POTION, ticks);
             player.setCooldown(Material.SPLASH_POTION, ticks);
             player.setCooldown(Material.LINGERING_POTION, ticks);
+        } else {
+            Material material = cooldownMaterial(key);
+            if (material == null) {
+                return;
+            }
+            player.setCooldown(material, ticks);
+        }
+
+        sendCooldownMessage(player, key, usedItem, seconds);
+    }
+
+    private void sendCooldownMessage(Player player, String key, ItemStack usedItem, int seconds) {
+        String itemName = null;
+        if (usedItem != null && usedItem.hasItemMeta()
+                && usedItem.getItemMeta().displayName() != null) {
+            itemName = PlainTextComponentSerializer.plainText()
+                    .serialize(usedItem.getItemMeta().displayName());
+        }
+
+        if (itemName == null || itemName.isBlank()) {
+            itemName = switch (key) {
+                case "golden-apple" -> "Золотое яблоко";
+                case "enchanted-golden-apple" -> "Зачарованное золотое яблоко";
+                case "chorus-fruit" -> "Плод хоруса";
+                case "potion" -> "Зелье";
+                case "ender-pearl" -> "Эндер-жемчуг";
+                case "firework-rocket" -> "Фейерверк";
+                case "trident" -> "Трезубец";
+                case "wind-charge" -> "Заряд ветра";
+                case "mace" -> "Булава";
+                default -> key;
+            };
+        }
+
+        String message = getConfig().getString(
+                "messages.item-cooldown",
+                "&bPvP &8» &fПредмет {предмет} будет доступен через &b{время}."
+        );
+        if (message == null || message.isBlank()) {
             return;
         }
 
-        Material material = cooldownMaterial(key);
-        if (material != null) {
-            player.setCooldown(material, ticks);
+        message = message.replace("{предмет}", itemName)
+                .replace("{время}", formatCooldownTime(seconds));
+        player.sendMessage(AMPERSAND.deserialize(message));
+    }
+
+    private String formatCooldownTime(int totalSeconds) {
+        int minutes = totalSeconds / 60;
+        int seconds = totalSeconds % 60;
+
+        if (minutes == 0) {
+            return seconds + " " + russianWord(seconds, "секунду", "секунды", "секунд");
         }
+        if (seconds == 0) {
+            return minutes + " " + russianWord(minutes, "минуту", "минуты", "минут");
+        }
+        return minutes + " " + russianWord(minutes, "минуту", "минуты", "минут")
+                + " " + seconds + " "
+                + russianWord(seconds, "секунду", "секунды", "секунд");
+    }
+
+    private String russianWord(int number, String one, String few, String many) {
+        int lastTwo = number % 100;
+        if (lastTwo >= 11 && lastTwo <= 14) {
+            return many;
+        }
+
+        return switch (number % 10) {
+            case 1 -> one;
+            case 2, 3, 4 -> few;
+            default -> many;
+        };
     }
 
     private Material cooldownMaterial(String key) {
@@ -350,6 +446,9 @@ public final class CWAntiRelog extends JavaPlugin implements Listener {
             case "chorus-fruit" -> Material.CHORUS_FRUIT;
             case "ender-pearl" -> Material.ENDER_PEARL;
             case "firework-rocket" -> Material.FIREWORK_ROCKET;
+            case "trident" -> Material.TRIDENT;
+            case "wind-charge" -> Material.WIND_CHARGE;
+            case "mace" -> Material.MACE;
             default -> null;
         };
     }
