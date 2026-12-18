@@ -1,0 +1,37 @@
+# Duration of the combat tag.
+combat:
+  duration-seconds: 30
+
+# BossBar shown to each player who is in combat.
+bossbar:
+  title: "&fДо окончания PvP &8- &b%seconds% секунд"
+  color: BLUE
+  style: SOLID
+
+# Cooldowns are applied only while the player is in combat.
+# Values are in seconds. All three potion types share one cooldown.
+cooldowns:
+  golden-apple: 35
+  enchanted-golden-apple: 70
+  chorus-fruit: 30
+  potion: 8
+  ender-pearl: 30
+  firework-rocket: 27
+
+# System message visibility. Set each option to false to keep that message visible.
+system-messages:
+  hide-join: true
+  hide-quit: true
+  hide-death: true
+
+# OPs always bypass restrictions. Players with this permission bypass them too.
+bypass:
+  permission: "cwantirelog.bypass"
+
+messages:
+  command-blocked: "&cВо время боя нельзя использовать команды!"
+  teleport-blocked: "&cВо время боя телепортация запрещена!"
+  cooldown: "&cЭтот предмет ещё перезаряжается!"
+  flight-disabled: "&cПолёт отключён на время боя!"
+  logout-punishment: "&cВы вышли во время боя и потеряли содержимое инвентаря и опыт."
+  combat-ended: "&aРежим PvP завершён."
